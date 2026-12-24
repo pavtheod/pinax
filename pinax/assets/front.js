@@ -32,11 +32,14 @@
 
 		function restripe() {
 			var visible = rows.filter(function (tr) { return !tr.hidden; });
-			rows.forEach(function (tr) { tr.classList.remove('px-even', 'px-last'); });
+			rows.forEach(function (tr) { tr.classList.remove('px-even', 'px-last', 'px-first'); });
 			visible.forEach(function (tr, i) {
 				if (i % 2 === 1) { tr.classList.add('px-even'); }
 			});
-			if (visible.length) { visible[visible.length - 1].classList.add('px-last'); }
+			if (visible.length) {
+				visible[0].classList.add('px-first');
+				visible[visible.length - 1].classList.add('px-last');
+			}
 			if (empty) { empty.hidden = visible.length !== 0; }
 			if (count) {
 				count.textContent = input.value.trim()
@@ -122,7 +125,7 @@
 			var win, ok = false;
 			try {
 				win = frame.contentWindow;
-				ok = !!(win && win.document && win.document.querySelector('.px-page'));
+				ok = !!(win && win.document && win.document.querySelector('body.px-print-view .px-page'));
 			} catch (err) {
 				ok = false;
 			}

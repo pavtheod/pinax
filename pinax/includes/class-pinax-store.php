@@ -36,6 +36,7 @@ class Pinax_Store {
 			'updated'  => 1,
 			'width'    => 'auto', // auto | narrow | medium | full | wider
 			'align'    => 'left', // left | center | right (όταν ο πίνακας είναι στενότερος από τη στήλη)
+			'gap'      => 0, // κενό πριν από κάθε ενότητα (γραμμή σε όλο το πλάτος)
 			'hide_title'    => 0,
 			'hide_subtitle' => 0,
 		);
@@ -226,6 +227,25 @@ class Pinax_Store {
 			$id = $base . '-' . $n++;
 		}
 		return $id;
+	}
+
+	/**
+	 * Σελίδες/άρθρα που έχουν το shortcode του πίνακα στο κείμενό τους.
+	 *
+	 * @return array Αντικείμενα με ID, post_title, post_status.
+	 */
+	public static function used_in( $id ) {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$posts = $wpdb->get_results( $wpdb->prepare( "SELECT ID, post_title, post_status, post_content FROM {$wpdb->posts} WHERE post_content LIKE %s AND post_type <> 'revision' AND post_status IN ('publish','private','draft','pending','future') ORDER BY ID LIMIT 200", '%' . $wpdb->esc_like( '[pinakas' ) . '%' ) );
+		$out   = array();
+		foreach ( (array) $posts as $p ) {
+			if ( preg_match( '/\[pinakas\s[^\]]*id\s*=\s*["\']?' . preg_quote( $id, '/' ) . '(?=["\'\s\]\/])/i', $p->post_content ) ) {
+				unset( $p->post_content );
+				$out[] = $p;
+			}
+		}
+		return $out;
 	}
 
 	/** Επιτρεπτό id (για ό,τι έρχεται από URL/shortcode). */

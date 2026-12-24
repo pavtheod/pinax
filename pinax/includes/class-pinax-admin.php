@@ -104,7 +104,8 @@ class Pinax_Admin {
 		}
 		$msgs = array(
 			'created'   => 'Ο πίνακας δημιουργήθηκε. Ανεβάστε τώρα το αρχείο του.',
-			'published' => 'Δημοσιεύτηκε! Η σελίδα δείχνει πλέον τον νέο πίνακα. (Αν το site έχει plugin cache, αδειάστε την.)',
+			'published' => 'Δημοσιεύτηκε! Η σελίδα δείχνει πλέον τον νέο πίνακα. Αν βλέπετε ακόμη τον παλιό, αδειάστε την προσωρινή μνήμη (cache) του site.',
+			'placed'    => 'Ο πίνακας δημοσιεύτηκε. Δείτε στο «Βήμα 3» πώς θα τον βάλετε σε μια σελίδα.',
 			'discarded' => 'Η προεπισκόπηση ακυρώθηκε. Η σελίδα δεν άλλαξε.',
 			'saved'     => 'Οι ρυθμίσεις αποθηκεύτηκαν.',
 			'deleted'   => 'Ο πίνακας διαγράφηκε.',
@@ -120,7 +121,7 @@ class Pinax_Admin {
 		$g     = Pinax_Store::global_settings();
 		?>
 		<h1 class="wp-heading-inline">Pinax <span class="px-subtitle">Πίνακες από Excel &amp; Word</span></h1>
-		<p class="px-lead">Ανεβάζετε έναν πίνακα από Excel ή Word και εμφανίζεται στο site με καθαρό και ενιαίο στυλ, μαζί με δυνατότητα αναζήτησης και εκτύπωσης. Κάθε πίνακας διαθέτει το δικό του shortcode, το οποίο μπορείτε να τοποθετήσετε σε οποιαδήποτε σελίδα θέλετε.</p>
+		<p class="px-lead">Ανεβάζετε έναν πίνακα από Excel ή Word και εμφανίζεται στο site με καθαρό και ενιαίο στυλ, μαζί με δυνατότητα αναζήτησης και εκτύπωσης. Κάθε πίνακας έχει τον δικό του κωδικό (shortcode). Τον αντιγράφετε και τον επικολλάτε στη σελίδα όπου θέλετε να φαίνεται ο πίνακας.</p>
 
 		<div class="px-card">
 			<h2>Νέος πίνακας</h2>
@@ -142,7 +143,7 @@ class Pinax_Admin {
 					<thead>
 						<tr>
 							<th>Όνομα</th>
-							<th>Shortcode (για τη σελίδα)</th>
+							<th>Κωδικός για τη σελίδα (shortcode)</th>
 							<th>Γραμμές</th>
 							<th>Κατάσταση</th>
 						</tr>
@@ -216,17 +217,18 @@ class Pinax_Admin {
 		$s     = $t['settings'];
 		$data  = $t['data'];
 		$post  = esc_url( admin_url( 'admin-post.php' ) );
+		$used  = Pinax_Store::used_in( $id );
 		?>
 		<p><a href="<?php echo esc_url( self::url() ); ?>">← Όλοι οι πίνακες</a></p>
 		<h1><?php echo esc_html( $t['name'] ); ?></h1>
-		<p>Shortcode για τη σελίδα: <?php self::shortcode_box( $id ); ?></p>
+		<p>Κωδικός για τη σελίδα (shortcode): <?php self::shortcode_box( $id ); ?></p>
 
 		<?php if ( $draft && ! empty( $draft['result'] ) ) : ?>
 			<?php $res = $draft['result']; ?>
 			<div class="px-card px-card-preview">
 				<h2>Βήμα 2: Ελέγξτε και δημοσιεύστε</h2>
 				<p>
-					Αρχείο: <strong><?php echo esc_html( $draft['source'] ); ?></strong> ·
+					Αρχείο: <strong><?php echo esc_html( $draft['source'] ); ?></strong>,
 					<strong><?php echo (int) count( $res['rows'] ); ?> γραμμές</strong>, <?php echo (int) $res['ncols']; ?> στήλες.
 					<?php if ( $data && ! empty( $data['rows'] ) ) : ?>
 						<span class="px-muted">(Τώρα στη σελίδα: <?php echo (int) count( $data['rows'] ); ?> γραμμές.)</span>
@@ -281,7 +283,7 @@ class Pinax_Admin {
 						<?php wp_nonce_field( 'pinax_publish_' . $id ); ?>
 						<input type="hidden" name="action" value="pinax_publish">
 						<input type="hidden" name="table" value="<?php echo esc_attr( $id ); ?>">
-						<button type="submit" class="button button-primary button-hero">✓ Δημοσίευση στη σελίδα</button>
+						<button type="submit" class="button button-primary button-hero">✓ Δημοσίευση</button>
 					</form>
 					<form method="post" action="<?php echo $post; // phpcs:ignore WordPress.Security.EscapeOutput ?>">
 						<?php wp_nonce_field( 'pinax_discard_' . $id ); ?>
@@ -317,17 +319,42 @@ class Pinax_Admin {
 		</div>
 
 		<div class="px-card">
-			<h2>Τι δείχνει τώρα η σελίδα</h2>
+			<h2>Δημοσιευμένος πίνακας</h2>
 			<?php if ( ! empty( $data['rows'] ) ) : ?>
 				<p>
-					<strong><?php echo (int) count( $data['rows'] ); ?> γραμμές</strong> ·
-					από το αρχείο <strong><?php echo esc_html( $t['source'] ); ?></strong> ·
+					<strong><?php echo (int) count( $data['rows'] ); ?> γραμμές</strong>,
+					από το αρχείο <strong><?php echo esc_html( $t['source'] ); ?></strong>,
 					δημοσιεύτηκε <?php echo esc_html( wp_date( 'd/m/Y H:i', (int) $t['updated'] ) ); ?>
 				</p>
 			<?php else : ?>
 				<p>Δεν έχει δημοσιευτεί ακόμη.</p>
 			<?php endif; ?>
+			<?php if ( $used ) : ?>
+				<p>
+					Εμφανίζεται σε:
+					<?php
+					$links = array();
+					foreach ( $used as $p ) {
+						$name    = '' !== $p->post_title ? $p->post_title : 'σελίδα χωρίς τίτλο';
+						$links[] = '<a href="' . esc_url( get_permalink( $p->ID ) ) . '">' . esc_html( $name ) . '</a>' . ( 'publish' === $p->post_status ? '' : ' (όχι δημόσια)' );
+					}
+					echo wp_kses_post( implode( ', ', $links ) );
+					?>
+				</p>
+			<?php endif; ?>
 		</div>
+
+		<?php if ( ! empty( $data['rows'] ) && ! $used ) : ?>
+			<div class="px-card">
+				<h2>Βήμα 3: Βάλτε τον πίνακα σε μια σελίδα</h2>
+				<ol class="px-steps">
+					<li>Αντιγράψτε τον κωδικό: <?php self::shortcode_box( $id ); ?></li>
+					<li>Ανοίξτε για επεξεργασία τη σελίδα όπου θέλετε να φαίνεται ο πίνακας (μενού «Σελίδες»).</li>
+					<li>Κάντε κλικ σε μια κενή γραμμή, επικολλήστε τον κωδικό (Ctrl+V) και αποθηκεύστε τη σελίδα.</li>
+				</ol>
+				<p class="description">Αυτό γίνεται μία φορά. Όταν αλλάξει κάτι, ανεβάζετε εδώ το νέο αρχείο και η σελίδα ενημερώνεται μόνη της. Αν έχετε βάλει ήδη τον κωδικό με άλλον τρόπο (π.χ. σε widget), αγνοήστε αυτό το βήμα.</p>
+			</div>
+		<?php endif; ?>
 
 		<div class="px-card">
 			<h2>Ρυθμίσεις πίνακα</h2>
@@ -369,7 +396,8 @@ class Pinax_Admin {
 						<td>
 							<label><input type="checkbox" name="search" value="1" <?php checked( ! empty( $s['search'] ) ); ?>> Πεδίο αναζήτησης <span class="px-muted">(εμφανίζεται μόνο όταν ο πίνακας έχει πάνω από <?php echo (int) Pinax_Render::SEARCH_MIN_ROWS; ?> γραμμές)</span></label><br>
 							<label><input type="checkbox" name="print" value="1" <?php checked( ! empty( $s['print'] ) ); ?>> Κουμπί «Εκτύπωση / Αποθήκευση PDF»</label><br>
-							<label><input type="checkbox" name="updated" value="1" <?php checked( ! empty( $s['updated'] ) ); ?>> «Τελευταία ενημέρωση: …»</label>
+							<label><input type="checkbox" name="updated" value="1" <?php checked( ! empty( $s['updated'] ) ); ?>> «Τελευταία ενημέρωση: …»</label><br>
+							<label><input type="checkbox" name="gap" value="1" <?php checked( ! empty( $s['gap'] ) ); ?>> Κενό πριν από κάθε ενότητα <span class="px-muted">(ενότητα είναι μια γραμμή συγχωνευμένη σε όλο το πλάτος, π.χ. «Ειδικό προσωπικό»)</span></label>
 						</td>
 					</tr>
 					<tr>
@@ -611,7 +639,7 @@ class Pinax_Admin {
 			self::fail( $id, 'Η δημοσίευση απέτυχε: η βάση δεδομένων του site δεν δέχτηκε τον πίνακα. Η σελίδα δεν άλλαξε.' );
 		}
 		Pinax_Store::delete_draft( $id );
-		self::back( $id, 'published' );
+		self::back( $id, Pinax_Store::used_in( $id ) ? 'published' : 'placed' );
 	}
 
 	public static function handle_discard() {
@@ -637,6 +665,7 @@ class Pinax_Admin {
 			'updated'  => empty( $_POST['updated'] ) ? 0 : 1,
 			'width'    => ( isset( $_POST['width'] ) && in_array( wp_unslash( $_POST['width'] ), array( 'auto', 'narrow', 'medium', 'full', 'wider' ), true ) ) ? sanitize_key( wp_unslash( $_POST['width'] ) ) : 'auto',
 			'align'    => ( isset( $_POST['align'] ) && in_array( wp_unslash( $_POST['align'] ), array( 'left', 'center', 'right' ), true ) ) ? sanitize_key( wp_unslash( $_POST['align'] ) ) : 'left',
+			'gap'      => empty( $_POST['gap'] ) ? 0 : 1,
 			'hide_title'    => empty( $_POST['hide_title'] ) ? 0 : 1,
 			'hide_subtitle' => empty( $_POST['hide_subtitle'] ) ? 0 : 1,
 		);

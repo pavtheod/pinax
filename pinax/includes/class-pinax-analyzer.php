@@ -123,7 +123,7 @@ class Pinax_Analyzer {
 		}
 		// Η τελευταία γραμμή τίτλου (η πιο κοντινή στον πίνακα) είναι συνήθως το όνομα του πίνακα.
 		$title    = $titles ? array_pop( $titles ) : '';
-		$subtitle = implode( ' · ', $titles );
+		$subtitle = implode( ', ', $titles );
 
 		// 6. Γραμμές σώματος.
 		$body_from = $header >= 0 ? $header + 1 : $start;
@@ -200,6 +200,9 @@ class Pinax_Analyzer {
 				}
 				if ( ! empty( $src['b'] ) ) {
 					$cell['b'] = 1;
+				}
+				if ( ! empty( $src['h'] ) ) {
+					$cell['h'] = $src['h'];
 				}
 				if ( '' !== $src['a'] ) {
 					$cell['a'] = substr( $src['a'], 0, 1 );
@@ -361,7 +364,7 @@ class Pinax_Analyzer {
 		}
 		return array(
 			'line' => $r + 1,
-			'text' => implode( ' · ', $texts ),
+			'text' => implode( ', ', $texts ),
 		);
 	}
 }

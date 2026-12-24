@@ -71,6 +71,7 @@ class Pinax_Xlsx {
 		$styles = self::styles( $zip, $theme );
 		$wb     = self::workbook_info( $zip );
 		$xml    = '' !== $wb['path'] ? Pinax_Reader::zip_xml( $zip, $wb['path'] ) : false;
+		$links  = '' !== $wb['path'] ? self::sheet_link_targets( $zip, $wb['path'] ) : array();
 		$zip->close();
 		if ( is_wp_error( $xml ) ) {
 			return $xml;
@@ -102,13 +103,21 @@ class Pinax_Xlsx {
 		$hidden_data = array(); // κρυφές στήλες που είχαν κείμενο
 		$fill_only   = array(); // κενά κελιά με χρώμα
 		$filled      = 0;
+		$more_rows   = false;
+		$more_cols   = false;
 
 		foreach ( self::find( $doc->documentElement, 'sheetData' ) as $sheet_data ) {
 			foreach ( self::kids( $sheet_data, 'row' ) as $row ) {
 				$r      = $row->hasAttribute( 'r' ) ? (int) $row->getAttribute( 'r' ) - 1 : $row_no;
 				$row_no = $r + 1;
 				if ( $r >= Pinax_Reader::MAX_ROWS ) {
-					break;
+					foreach ( self::kids( $row, 'c' ) as $c ) {
+						if ( self::has_value( $c ) ) {
+							$more_rows = true;
+							break 2;
+						}
+					}
+					continue;
 				}
 				$row_hidden = in_array( $row->getAttribute( 'hidden' ), array( '1', 'true' ), true );
 				$col_no     = 0;
@@ -117,6 +126,7 @@ class Pinax_Xlsx {
 					$col    = $c->hasAttribute( 'r' ) ? self::col_index( $c->getAttribute( 'r' ) ) : $col_no;
 					$col_no = $col + 1;
 					if ( $col >= Pinax_Reader::MAX_COLS ) {
+						$more_cols = $more_cols || self::has_value( $c );
 						continue;
 					}
 					$style = $styles[ (int) $c->getAttribute( 's' ) ] ?? array( 'fmt' => 'General', 'fill' => '', 'b' => 0, 'a' => '' );
@@ -142,10 +152,35 @@ class Pinax_Xlsx {
 						return new WP_Error( 'pinax_big', Pinax_Reader::TOO_BIG );
 					}
 					// Κρυφές γραμμές αφήνουν κενό, που η ανάλυση αγνοεί.
-					$grid[ $r ][ $col ] = Pinax_Reader::cell( $value, $style['fill'], $style['b'], $style['a'] );
+					$grid[ $r ][ $col ] = Pinax_Reader::cell( $value, $style['fill'], $style['b'], $style['a'], self::formula_link( $c ) );
 				}
 				if ( $row_hidden && $row_has ) {
 					++$hidden_rows;
+				}
+			}
+		}
+
+		// Σύνδεσμοι του Excel (Εισαγωγή → Σύνδεση): ισχύουν για τα κελιά που έχουν κείμενο.
+		foreach ( self::find( $doc->documentElement, 'hyperlink' ) as $hl ) {
+			$rid = '';
+			foreach ( $hl->attributes as $attr ) {
+				if ( 'id' === $attr->localName && $attr->namespaceURI ) {
+					$rid = $attr->value;
+				}
+			}
+			$href = isset( $links[ $rid ] ) ? Pinax_Reader::link_with_anchor( $links[ $rid ], $hl->getAttribute( 'location' ) ) : '';
+			if ( '' === $href || ! preg_match( '/^\$?([A-Z]+)\$?(\d+)(?::\$?([A-Z]+)\$?(\d+))?$/i', $hl->getAttribute( 'ref' ), $mm ) ) {
+				continue;
+			}
+			$r1 = (int) $mm[2] - 1;
+			$c1 = self::col_index( $mm[1] );
+			$r2 = isset( $mm[4] ) ? min( (int) $mm[4] - 1, $r1 + 200 ) : $r1;
+			$c2 = isset( $mm[3] ) ? min( self::col_index( $mm[3] ), $c1 + 60 ) : $c1;
+			for ( $y = $r1; $y <= $r2; $y++ ) {
+				for ( $x = $c1; $x <= $c2; $x++ ) {
+					if ( isset( $grid[ $y ][ $x ] ) && '' !== $grid[ $y ][ $x ]['v'] ) {
+						$grid[ $y ][ $x ]['h'] = $href;
+					}
 				}
 			}
 		}
@@ -180,7 +215,7 @@ class Pinax_Xlsx {
 		}
 		unset( $fill_only );
 
-		$notes = array();
+		$notes = Pinax_Reader::limit_notes( $more_rows, $more_cols );
 		if ( $hidden_rows ) {
 			$notes[] = sprintf( 'Παραλείφθηκαν %d κρυφές γραμμές του Excel.', $hidden_rows );
 		}
@@ -194,6 +229,37 @@ class Pinax_Xlsx {
 			'name'   => $wb['name'],
 			'notes'  => $notes,
 		);
+	}
+
+	/**
+	 * Οι εξωτερικοί σύνδεσμοι του φύλλου (r:id => διεύθυνση), από το xl/worksheets/_rels/sheetN.xml.rels.
+	 *
+	 * @param ZipArchive $zip  Το αρχείο.
+	 * @param string     $path Η διαδρομή του φύλλου, π.χ. xl/worksheets/sheet1.xml.
+	 * @return array
+	 */
+	private static function sheet_link_targets( $zip, $path ) {
+		$rels_path = dirname( $path ) . '/_rels/' . basename( $path ) . '.rels';
+		$xml       = Pinax_Reader::zip_xml( $zip, $rels_path );
+		$rels      = ( is_string( $xml ) && '' !== $xml ) ? Pinax_Reader::load_xml( $xml ) : null;
+		$out       = array();
+		if ( $rels ) {
+			foreach ( self::find( $rels->documentElement, 'Relationship' ) as $rel ) {
+				if ( 'External' === $rel->getAttribute( 'TargetMode' ) && '/hyperlink' === substr( $rel->getAttribute( 'Type' ), -10 ) ) {
+					$out[ $rel->getAttribute( 'Id' ) ] = $rel->getAttribute( 'Target' );
+				}
+			}
+		}
+		return $out;
+	}
+
+	/** Σύνδεσμος από τύπο =HYPERLINK("διεύθυνση"; …), όταν η διεύθυνση είναι γραμμένη μέσα στον τύπο. */
+	private static function formula_link( $c ) {
+		$f = self::kid( $c, 'f' );
+		if ( $f && preg_match( '/^\s*HYPERLINK\(\s*"([^"]+)"/i', $f->textContent, $m ) ) {
+			return Pinax_Reader::link( $m[1] );
+		}
+		return '';
 	}
 
 	/** Αν το βιβλίο εργασίας μετρά ημερομηνίες από το 1904 (παλιά Excel για Mac). */
@@ -219,6 +285,12 @@ class Pinax_Xlsx {
 	private static function kid( $node, $name ) {
 		$k = self::kids( $node, $name );
 		return $k ? $k[0] : null;
+	}
+
+	/** Αν ένα κελί έχει τιμή (όχι μόνο μορφοποίηση). */
+	private static function has_value( $c ) {
+		$v = self::kid( $c, 'v' );
+		return ( $v && '' !== $v->textContent ) || null !== self::kid( $c, 'is' );
 	}
 
 	/** Όλοι οι απόγονοι με το συγκεκριμένο τοπικό όνομα (ανεξαρτήτως namespace). */
@@ -480,6 +552,7 @@ class Pinax_Xlsx {
 		$sections = self::split_sections( $code );
 		$section  = $sections[0];
 		$negative = $num < 0;
+		$original = $num;
 		if ( $negative && isset( $sections[1] ) && '' !== trim( $sections[1] ) ) {
 			$section = $sections[1];
 			$num     = abs( $num );
@@ -487,39 +560,175 @@ class Pinax_Xlsx {
 		}
 
 		// Αφαιρούμε κείμενο σε εισαγωγικά, χαρακτήρες διαφυγής και [χρώματα/locale] για τον έλεγχο.
-		$plain = preg_replace( '/"[^"]*"|\\\\.|_.|\*./', '', $section );
+		$plain = preg_replace( '/"[^"]*"|\\\\.|_.|\*./u', '', $section );
 		$plain = preg_replace( '/\[(?!h\]|hh\]|m\]|mm\]|s\]|ss\])[^\]]*\]/i', '', $plain );
-		$lower = strtolower( $plain );
+		$lower = strtolower( str_ireplace( 'general', '', $plain ) );
 
-		$has_date = (bool) preg_match( '/[dy]/', $lower ) || (bool) preg_match( '/mmm/', $lower );
+		$elapsed  = (bool) preg_match( '/\[(?:h+|m+|s+)\]/', $lower );
 		$has_time = (bool) preg_match( '/[hs]/', $lower );
+		$has_date = ! $elapsed && ( preg_match( '/[dy]|mmm/', $lower ) || ( ! $has_time && false !== strpos( $lower, 'm' ) ) );
 
+		if ( $has_date ) {
+			// Ημερομηνίες με όνομα ημέρας/μήνα ή χωρίς ημέρα/μήνα/έτος («Δευτέρα», «Σεπτέμβριος 2026», «14/9»)
+			// εμφανίζονται όπως στο Excel. Οι υπόλοιπες, πάντα με την ελληνική σειρά 14/09/2026.
+			$dmy = false !== strpos( $lower, 'd' ) && false !== strpos( $lower, 'm' ) && false !== strpos( $lower, 'y' );
+			if ( ! $dmy || preg_match( '/ddd|mmm/', $lower ) ) {
+				return self::format_date_pattern( $num, $section );
+			}
+		}
 		if ( $has_date || $has_time ) {
 			return self::format_datetime( $num, $has_date, $has_time, false !== strpos( $lower, 's' ), (bool) preg_match( '/\[h+\]/', $lower ), false !== strpos( $lower, 'hh' ) );
 		}
 
-		if ( false !== strpos( $plain, '%' ) ) {
-			$dec = self::decimals( $plain );
-			return self::number( $num * 100, $dec, false ) . '%';
+		// Κλάσματα και επιστημονική μορφή: ο αριθμός ως έχει.
+		if ( preg_match( '#[0\#?]\s*/\s*[0-9\#?]|[0\#?]e[+\-]#', $lower ) ) {
+			return self::general( $original );
 		}
 
 		if ( preg_match( '/[0#?]/', $plain ) ) {
+			list( $prefix, $suffix, $thousands ) = self::affixes( $section );
+			if ( false !== strpos( $plain, '%' ) ) {
+				$num *= 100;
+			}
+			$num     /= pow( 1000, $thousands );
 			$dec      = self::decimals( $plain );
-			$grouping = false !== strpos( $plain, ',' ) && preg_match( '/[0#?],[0#?]/', $plain );
-			$out      = self::number( $num, $dec, $grouping );
-			// Κείμενο σε εισαγωγικά (π.χ. 0" €") διατηρείται.
-			if ( preg_match_all( '/"([^"]*)"/', $section, $m ) ) {
-				$prefix = strpos( $section, '"' ) < strcspn( $section, '0#?' ) ? $m[1][0] : '';
-				$suffix = $prefix ? implode( '', array_slice( $m[1], 1 ) ) : implode( '', $m[1] );
-				$out    = $prefix . $out . $suffix;
+			$grouping = (bool) preg_match( '/[0#?],[0#?]/', $plain );
+			$out      = self::number( abs( $num ), $dec, $grouping );
+			// Αρχικά μηδενικά: η μορφή 00000 δείχνει το 123 ως 00123.
+			$zeros = substr_count( explode( '.', $plain )[0], '0' );
+			if ( ! $grouping && $zeros > 1 ) {
+				$parts    = explode( ',', $out );
+				$parts[0] = str_pad( $parts[0], $zeros, '0', STR_PAD_LEFT );
+				$out      = implode( ',', $parts );
 			}
-			if ( false !== strpos( $section, '€' ) && false === strpos( $out, '€' ) ) {
-				$out .= ' €';
+			// Αρνητικός: μπαίνει «-», εκτός αν η μορφή έχει δική της σήμανση (- ή παρένθεση).
+			if ( $original < 0 && false === strpbrk( $prefix . $suffix, '-(' ) && preg_match( '/[1-9]/', $out ) ) {
+				$prefix = '-' . $prefix;
 			}
-			return $out;
+			return $prefix . $out . $suffix;
 		}
 
-		return self::general( $num );
+		return self::general( $original );
+	}
+
+	/**
+	 * Το κείμενο της μορφής πριν και μετά τον αριθμό (π.χ. « €», «%», παρενθέσεις),
+	 * και πόσα κόμματα «χιλιάδων» ακολουθούν τον αριθμό (κάθε κόμμα διαιρεί με το 1000).
+	 *
+	 * @return array( πριν, μετά, κόμματα )
+	 */
+	private static function affixes( $section ) {
+		$prefix = '';
+		$suffix = '';
+		$commas = 0;
+		$seen   = false;
+		if ( ! preg_match_all( '/"([^"]*)"|\\\\(.)|_.|\*.|\[([^\]]*)\]|(.)/us', $section, $m, PREG_SET_ORDER ) ) {
+			return array( '', '', 0 );
+		}
+		foreach ( $m as $t ) {
+			$raw = isset( $t[4] ) ? $t[4] : '';
+			if ( '' !== $raw && false !== strpos( '0#?', $raw ) ) {
+				$seen   = true;
+				$suffix = ''; // Ό,τι ήταν ανάμεσα σε ψηφία δεν είναι κατάληξη.
+				$commas = 0;
+				continue;
+			}
+			if ( $seen && ',' === $raw && '' === $suffix ) {
+				++$commas;
+				continue;
+			}
+			if ( $seen && '.' === $raw && '' === $suffix ) {
+				continue;
+			}
+			$text = '';
+			if ( '' !== $raw ) {
+				$text = $raw;
+			} elseif ( isset( $t[3] ) && '' !== $t[3] ) {
+				// [$€-408] → €. Χρώματα και συνθήκες αγνοούνται.
+				$text = '$' === $t[3][0] ? explode( '-', substr( $t[3], 1 ) )[0] : '';
+			} elseif ( isset( $t[2] ) && '' !== $t[2] ) {
+				$text = $t[2];
+			} elseif ( isset( $t[1] ) ) {
+				$text = $t[1];
+			}
+			if ( $seen ) {
+				$suffix .= $text;
+			} else {
+				$prefix .= $text;
+			}
+		}
+		return array( $prefix, $suffix, $commas );
+	}
+
+	private static $days      = array( 'Κυριακή', 'Δευτέρα', 'Τρίτη', 'Τετάρτη', 'Πέμπτη', 'Παρασκευή', 'Σάββατο' );
+	private static $days_abbr = array( 'Κυρ', 'Δευ', 'Τρι', 'Τετ', 'Πεμ', 'Παρ', 'Σαβ' );
+	private static $months    = array( 'Ιανουάριος', 'Φεβρουάριος', 'Μάρτιος', 'Απρίλιος', 'Μάιος', 'Ιούνιος', 'Ιούλιος', 'Αύγουστος', 'Σεπτέμβριος', 'Οκτώβριος', 'Νοέμβριος', 'Δεκέμβριος' );
+	private static $months_of = array( 'Ιανουαρίου', 'Φεβρουαρίου', 'Μαρτίου', 'Απριλίου', 'Μαΐου', 'Ιουνίου', 'Ιουλίου', 'Αυγούστου', 'Σεπτεμβρίου', 'Οκτωβρίου', 'Νοεμβρίου', 'Δεκεμβρίου' );
+	private static $mon_abbr  = array( 'Ιαν', 'Φεβ', 'Μαρ', 'Απρ', 'Μαΐ', 'Ιουν', 'Ιουλ', 'Αυγ', 'Σεπ', 'Οκτ', 'Νοε', 'Δεκ' );
+
+	/** Ημερομηνία ακριβώς με τη μορφή του κελιού, με ελληνικά ονόματα ημερών και μηνών. */
+	private static function format_date_pattern( $num, $section ) {
+		if ( false !== stripos( $section, '[$-F800]' ) || false !== stripos( $section, '[$-x-sysdate]' ) ) {
+			$section = 'dddd, d mmmm yyyy'; // «Μεγάλη ημερομηνία» των Windows.
+		}
+		$ts = self::timestamp( $num );
+		$n  = (int) gmdate( 'n', $ts ) - 1;
+		$w  = (int) gmdate( 'w', $ts );
+		preg_match_all( '/"([^"]*)"|\\\\(.)|_.|\*.|\[[^\]]*\]|am\/pm|a\/p|d+|m+|y+|h+|s+|./uis', $section, $m, PREG_SET_ORDER );
+		$tokens = array();
+		foreach ( $m as $t ) {
+			$tokens[] = strtolower( $t[0] );
+		}
+		$has_day = (bool) preg_grep( '/^d{1,2}$/', $tokens );
+		$out     = '';
+		$prev    = '';
+		foreach ( $m as $i => $t ) {
+			$k = $tokens[ $i ];
+			if ( isset( $t[2] ) && '' !== $t[2] ) {
+				$out .= $t[2];
+			} elseif ( '"' === $k[0] ) {
+				$out .= isset( $t[1] ) ? $t[1] : '';
+			} elseif ( preg_match( '/^d+$/', $k ) ) {
+				$out .= array( 1 => gmdate( 'j', $ts ), 2 => gmdate( 'd', $ts ), 3 => self::$days_abbr[ $w ] )[ strlen( $k ) ] ?? self::$days[ $w ];
+				$prev = 'd';
+			} elseif ( preg_match( '/^m+$/', $k ) ) {
+				$next = '';
+				for ( $j = $i + 1; isset( $tokens[ $j ] ); $j++ ) {
+					if ( preg_match( '/^([dmyhs])\1*$/', $tokens[ $j ] ) ) {
+						$next = $tokens[ $j ][0];
+						break;
+					}
+				}
+				if ( strlen( $k ) <= 2 && ( 'h' === $prev || 's' === $next ) ) {
+					$out .= gmdate( 'i', $ts ); // Λεπτά.
+				} elseif ( 1 === strlen( $k ) ) {
+					$out .= $n + 1;
+				} elseif ( 2 === strlen( $k ) ) {
+					$out .= sprintf( '%02d', $n + 1 );
+				} elseif ( 3 === strlen( $k ) ) {
+					$out .= self::$mon_abbr[ $n ];
+				} elseif ( 5 === strlen( $k ) ) {
+					$out .= mb_substr( self::$months[ $n ], 0, 1 );
+				} else {
+					$out .= $has_day ? self::$months_of[ $n ] : self::$months[ $n ];
+				}
+				$prev = 'm';
+			} elseif ( preg_match( '/^y+$/', $k ) ) {
+				$out .= gmdate( strlen( $k ) <= 2 ? 'y' : 'Y', $ts );
+				$prev = 'y';
+			} elseif ( preg_match( '/^h+$/', $k ) ) {
+				$out .= gmdate( strlen( $k ) >= 2 ? 'H' : 'G', $ts );
+				$prev = 'h';
+			} elseif ( preg_match( '/^s+$/', $k ) ) {
+				$out .= gmdate( 's', $ts );
+				$prev = 's';
+			} elseif ( in_array( $k, array( 'am/pm', 'a/p' ), true ) || in_array( $k[0], array( '[', '_', '*' ), true ) || '@' === $k ) {
+				continue; // Ώρες πάντα σε 24ωρη μορφή. Τα υπόλοιπα δεν εμφανίζονται.
+			} else {
+				$out .= $t[0];
+			}
+		}
+		return trim( $out );
 	}
 
 	private static function split_sections( $code ) {
@@ -563,6 +772,17 @@ class Pinax_Xlsx {
 		return str_replace( '.', ',', $s );
 	}
 
+	/** Αριθμός ημερομηνίας του Excel → χρονοσφραγίδα UTC. */
+	private static function timestamp( $num ) {
+		if ( self::$date1904 ) {
+			$num += 1462; // Διαφορά συστήματος 1904 από 1900.
+		}
+		$days = (int) floor( $num );
+		$secs = (int) round( ( $num - $days ) * 86400 );
+		// Το Excel μετρά από 30/12/1899 (με το γνωστό «λάθος» του 1900, που δεν επηρεάζει ημερομηνίες μετά τον Μάρτιο 1900).
+		return ( $days - 25569 ) * 86400 + $secs;
+	}
+
 	private static function format_datetime( $num, $has_date, $has_time, $seconds, $elapsed, $two_digit_hour = false ) {
 		if ( $elapsed ) {
 			$total = (int) round( $num * 86400 );
@@ -571,17 +791,7 @@ class Pinax_Xlsx {
 			$s     = $total % 60;
 			return $seconds ? sprintf( '%d:%02d:%02d', $h, $m, $s ) : sprintf( '%d:%02d', $h, $m );
 		}
-		if ( self::$date1904 ) {
-			$num += 1462; // Διαφορά συστήματος 1904 από 1900.
-		}
-		$days = (int) floor( $num );
-		$secs = (int) round( ( $num - $days ) * 86400 );
-		if ( $secs >= 86400 ) {
-			++$days;
-			$secs -= 86400;
-		}
-		// Το Excel μετρά από 30/12/1899 (με το γνωστό «λάθος» του 1900, που δεν επηρεάζει ημερομηνίες μετά τον Μάρτιο 1900).
-		$ts   = ( $days - 25569 ) * 86400 + $secs;
+		$ts   = self::timestamp( $num );
 		$hour = $two_digit_hour ? 'H' : 'G';
 		$time = $seconds ? $hour . ':i:s' : $hour . ':i';
 		if ( $has_date && $has_time ) {

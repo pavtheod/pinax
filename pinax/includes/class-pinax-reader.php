@@ -150,13 +150,65 @@ class Pinax_Reader {
 	}
 
 	/** Νέο κενό κελί. */
-	public static function cell( $v = '', $fill = '', $bold = 0, $align = '' ) {
-		return array(
+	public static function cell( $v = '', $fill = '', $bold = 0, $align = '', $href = '' ) {
+		$cell = array(
 			'v' => $v,
 			'f' => $fill,
 			'b' => $bold ? 1 : 0,
 			'a' => $align,
 		);
+		if ( '' !== $href ) {
+			$cell['h'] = $href;
+		}
+		return $cell;
+	}
+
+	/**
+	 * Ελέγχει μια διεύθυνση συνδέσμου. Δεκτά μόνο http, https και mailto (το «www.…» γίνεται https).
+	 * Οτιδήποτε άλλο (javascript:, file:, εσωτερικές παραπομπές του Excel κ.λπ.) επιστρέφει ''.
+	 *
+	 * @param string $url Η διεύθυνση όπως ήρθε από το αρχείο ή το κείμενο.
+	 * @return string
+	 */
+	public static function link( $url ) {
+		$url = trim( str_replace( "\xC2\xA0", ' ', (string) $url ) );
+		if ( '' === $url || strlen( $url ) > 2000 || preg_match( '/[\s\x00-\x1F\x7F<>"]/', $url ) ) {
+			return '';
+		}
+		if ( preg_match( '/^www\./i', $url ) ) {
+			$url = 'https://' . $url;
+		}
+		if ( ! preg_match( '#^(https?://[^/?\#\s]+\.[^/?\#\s]+|mailto:[^@\s]+@[^@\s]+\.[^@\s]+)#i', $url ) ) {
+			return '';
+		}
+		$safe = esc_url_raw( $url, array( 'http', 'https', 'mailto' ) );
+		return is_string( $safe ) ? $safe : '';
+	}
+
+	/**
+	 * Διεύθυνση και σημείο της σελίδας: το Office αποθηκεύει χωριστά το κομμάτι μετά το #.
+	 */
+	public static function link_with_anchor( $url, $anchor ) {
+		$anchor = ltrim( trim( (string) $anchor ), '#' );
+		if ( '' !== $anchor && false === strpos( (string) $url, '#' ) ) {
+			$full = self::link( trim( (string) $url ) . '#' . str_replace( ' ', '%20', $anchor ) );
+			if ( '' !== $full ) {
+				return $full;
+			}
+		}
+		return self::link( $url );
+	}
+
+	/** Προειδοποιήσεις όταν το αρχείο ξεπερνά τα όρια γραμμών ή στηλών. */
+	public static function limit_notes( $more_rows, $more_cols ) {
+		$notes = array();
+		if ( $more_rows ) {
+			$notes[] = sprintf( 'Το αρχείο έχει περισσότερες από %1$s γραμμές. Θα εμφανιστούν μόνο οι πρώτες %1$s.', number_format( self::MAX_ROWS, 0, ',', '.' ) );
+		}
+		if ( $more_cols ) {
+			$notes[] = sprintf( 'Το αρχείο έχει περισσότερες από %1$d στήλες. Θα εμφανιστούν μόνο οι πρώτες %1$d.', self::MAX_COLS );
+		}
+		return $notes;
 	}
 
 	/** Κανονικοποιεί χρώμα σε RRGGBB (κεφαλαία) ή ''. */

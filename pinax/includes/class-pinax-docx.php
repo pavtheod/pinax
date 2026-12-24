@@ -23,6 +23,7 @@ class Pinax_Docx {
 			return $zip;
 		}
 		$xml = Pinax_Reader::zip_xml( $zip, 'word/document.xml' );
+		self::$links = self::link_targets( $zip );
 		$zip->close();
 		if ( is_wp_error( $xml ) ) {
 			return $xml;
@@ -163,14 +164,49 @@ class Pinax_Docx {
 		return $out;
 	}
 
+	/** Εξωτερικοί σύνδεσμοι του εγγράφου (r:id => διεύθυνση). */
+	private static $links = array();
+
+	private static function link_targets( $zip ) {
+		$xml  = Pinax_Reader::zip_xml( $zip, 'word/_rels/document.xml.rels' );
+		$rels = ( is_string( $xml ) && '' !== $xml ) ? Pinax_Reader::load_xml( $xml ) : null;
+		$out  = array();
+		if ( $rels ) {
+			foreach ( $rels->documentElement->getElementsByTagNameNS( '*', 'Relationship' ) as $rel ) {
+				if ( 'External' === $rel->getAttribute( 'TargetMode' ) && '/hyperlink' === substr( $rel->getAttribute( 'Type' ), -10 ) ) {
+					$out[ $rel->getAttribute( 'Id' ) ] = $rel->getAttribute( 'Target' );
+				}
+			}
+		}
+		return $out;
+	}
+
+	/** Ο πρώτος σύνδεσμος μέσα στο κελί (Εισαγωγή → Σύνδεση), αν υπάρχει. */
+	private static function cell_link( $tc ) {
+		foreach ( $tc->getElementsByTagNameNS( '*', 'hyperlink' ) as $hl ) {
+			foreach ( $hl->attributes as $attr ) {
+				if ( 'id' === $attr->localName && $attr->namespaceURI && isset( self::$links[ $attr->value ] ) ) {
+					$href = Pinax_Reader::link_with_anchor( self::$links[ $attr->value ], self::attr( $hl, 'anchor' ) );
+					if ( '' !== $href ) {
+						return $href;
+					}
+				}
+			}
+		}
+		return '';
+	}
+
 	private static function read_table( $tbl ) {
 		$grid    = array();
 		$merges  = array();
 		$v_open  = array(); // στήλη => array( γραμμή έναρξης, πλάτος )
 		$r       = 0;
+		$more_rows = false;
+		$more_cols = false;
 
 		foreach ( self::rows( $tbl ) as $tr ) {
 			if ( $r >= Pinax_Reader::MAX_ROWS ) {
+				$more_rows = true;
 				break;
 			}
 			$c    = 0;
@@ -183,6 +219,7 @@ class Pinax_Docx {
 
 			foreach ( self::cells( $tr ) as $tc ) {
 				if ( $c >= Pinax_Reader::MAX_COLS ) {
+					$more_cols = true;
 					break;
 				}
 				$tcpr = self::kid( $tc, 'tcPr' );
@@ -206,8 +243,9 @@ class Pinax_Docx {
 				$shd  = self::kid( $tcpr, 'shd' );
 				$fill = $shd ? Pinax_Reader::hex( self::attr( $shd, 'fill' ) ) : '';
 				list( $text, $bold, $align ) = self::cell_content( $tc );
+				$text = Pinax_Reader::clean( $text );
 
-				$grid[ $r ][ $c ] = Pinax_Reader::cell( Pinax_Reader::clean( $text ), $fill, $bold, $align );
+				$grid[ $r ][ $c ] = Pinax_Reader::cell( $text, $fill, $bold, $align, '' !== $text ? self::cell_link( $tc ) : '' );
 
 				if ( 'restart' === $vval ) {
 					$v_open[ $c ]    = array( $r, $span );
@@ -234,6 +272,7 @@ class Pinax_Docx {
 			'grid'   => $grid,
 			'merges' => $merges,
 			'width'  => self::table_width( $tbl ),
+			'notes'  => Pinax_Reader::limit_notes( $more_rows, $more_cols ),
 		);
 	}
 
@@ -342,7 +381,7 @@ class Pinax_Docx {
 				}
 			}
 		}
-		$preview = implode( ' · ', $texts );
+		$preview = implode( ', ', $texts );
 		if ( mb_strlen( $preview ) > 70 ) {
 			$preview = mb_substr( $preview, 0, 68 ) . '…';
 		}

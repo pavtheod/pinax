@@ -48,3 +48,5 @@
 }
 .px-admin h1 .px-subtitle { font-size: 14px; font-weight: 400; color: #646970; margin-left: 8px; }
 .px-admin .px-hide { display: inline-block; margin-top: 6px; }
+.px-admin .px-steps { max-width: 820px; margin-left: 20px; }
+.px-admin .px-steps li { margin-bottom: 8px; }

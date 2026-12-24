@@ -83,7 +83,10 @@ class Pinax_Render {
 		// Στο κινητό: οι πίνακες με πολλές στήλες σύρονται πλάγια, οι μικροί χωράνε κανονικά.
 		$min_w = $ncols >= 5 ? $ncols * 105 : 0;
 		$stripe = ! empty( $g['stripe_off'] ) ? 'transparent' : Pinax_Color::light( $g['stripe'] );
-		$style  = sprintf( '--px-head:%s;--px-stripe:%s;--px-minw:%dpx', $head_bg, $stripe, $min_w );
+		$style  = sprintf( '--px-head:%s;--px-ink:%s;--px-accent:%s;--px-stripe:%s;--px-minw:%dpx', $head_bg, Pinax_Color::ink( $head_bg ), Pinax_Color::on_white( $head_bg ), $stripe, $min_w );
+		if ( ! empty( $s['gap'] ) ) {
+			$classes .= ' px-gap';
+		}
 		$max_w = self::max_width( $data, $mode );
 		if ( $max_w > 0 ) {
 			$style .= sprintf( ';--px-maxw:%dpx', $max_w );
@@ -120,7 +123,7 @@ class Pinax_Render {
 				</div>
 			<?php endif; ?>
 
-			<div class="px-scroll" tabindex="0">
+			<div class="px-scroll" tabindex="0" role="region" aria-label="<?php echo esc_attr( '' !== trim( $title ) ? $title : 'Πίνακας' ); ?>">
 				<table class="px-table">
 					<?php if ( ! empty( $data['head'] ) ) : ?>
 						<thead>
@@ -138,6 +141,12 @@ class Pinax_Render {
 							$tr = array();
 							if ( 1 === $i % 2 ) {
 								$tr[] = 'px-even';
+							}
+							if ( 0 === $i ) {
+								$tr[] = 'px-first';
+							}
+							if ( ! empty( $row[0]['w'] ) && $i > 0 && empty( $rows[ $i - 1 ][0]['w'] ) ) {
+								$tr[] = 'px-sec'; // Αρχή ενότητας.
 							}
 							if ( $i === $last ) {
 								$tr[] = 'px-last';
@@ -185,7 +194,6 @@ class Pinax_Render {
 		return trim( ob_get_clean() );
 	}
 
-	/** Ένα κελί (th/td) με τάξεις και χρώματα. */
 	/**
 	 * Μέγιστο πλάτος του πίνακα σε px (0 = όλο το πλάτος της στήλης της σελίδας).
 	 *
@@ -233,6 +241,7 @@ class Pinax_Render {
 		return $total;
 	}
 
+	/** Ένα κελί (th/td) με τάξεις και χρώματα. */
 	private static function cell( $tag, $cell, $cols, $is_head ) {
 		$attrs = '';
 		$class = array();
@@ -249,6 +258,7 @@ class Pinax_Render {
 			$pal  = $fill ? Pinax_Color::palette( $fill ) : null;
 			if ( $pal ) {
 				$css[] = 'background-color:#' . $pal['head'];
+				$css[] = 'color:' . Pinax_Color::ink( $pal['head'] );
 			}
 		} else {
 			$align = isset( $cell['a'] ) ? $cell['a'] : ( empty( $cell['cs'] ) ? $col['a'] : '' );
@@ -279,12 +289,81 @@ class Pinax_Render {
 		if ( $css ) {
 			$attrs .= ' style="' . esc_attr( implode( ';', $css ) ) . '"';
 		}
-		return '<' . $tag . $attrs . '>' . esc_html( $cell['v'] ) . '</' . $tag . '>';
+		if ( $is_head ) {
+			$inner = esc_html( $cell['v'] );
+		} else {
+			$href  = ! empty( $cell['h'] ) ? Pinax_Reader::link( $cell['h'] ) : '';
+			$inner = '' !== $href ? self::anchor( $href, $cell['v'] ) : self::autolink( $cell['v'] );
+		}
+		return '<' . $tag . $attrs . '>' . $inner . '</' . $tag . '>';
+	}
+
+	/** Σύνδεσμος με ασφαλή διεύθυνση. Οι σύνδεσμοι σε άλλα sites ανοίγουν σε νέα καρτέλα. */
+	private static function anchor( $href, $text ) {
+		$attrs = '';
+		$host  = wp_parse_url( $href, PHP_URL_HOST );
+		if ( $host && strtolower( $host ) !== strtolower( (string) wp_parse_url( home_url(), PHP_URL_HOST ) ) ) {
+			$attrs = ' target="_blank" rel="noopener noreferrer"';
+		}
+		return '<a class="px-link" href="' . esc_url( $href, array( 'http', 'https', 'mailto' ) ) . '"' . $attrs . '>' . esc_html( $text ) . '</a>';
+	}
+
+	/** Μετατρέπει σε συνδέσμους τις διευθύνσεις (https://…, www.…) και τα email μέσα στο κείμενο. */
+	private static function autolink( $text ) {
+		$text = (string) $text;
+		if ( false === strpos( $text, '.' ) || ! preg_match( '/https?:\/\/|www\.|@/i', $text ) ) {
+			return esc_html( $text );
+		}
+		$parts = preg_split( '/((?:https?:\/\/|www\.)[^\s<>"]+|[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,})/i', $text, -1, PREG_SPLIT_DELIM_CAPTURE );
+		if ( ! is_array( $parts ) ) {
+			return esc_html( $text );
+		}
+		$out = '';
+		foreach ( $parts as $i => $part ) {
+			if ( 1 !== $i % 2 ) {
+				$out .= esc_html( $part );
+				continue;
+			}
+			// Σημεία στίξης στο τέλος δεν ανήκουν στη διεύθυνση («…/meet/x.»).
+			$tail = '';
+			if ( preg_match( '/[.,;:!?)\]]+$/', $part, $m ) ) {
+				$tail = $m[0];
+				$part = substr( $part, 0, -strlen( $tail ) );
+			}
+			$href = false !== strpos( $part, '@' ) && ! preg_match( '/^(https?:\/\/|www\.)/i', $part ) ? Pinax_Reader::link( 'mailto:' . $part ) : Pinax_Reader::link( $part );
+			$out .= ( '' !== $href ? self::anchor( $href, $part ) : esc_html( $part ) ) . esc_html( $tail );
+		}
+		return $out;
 	}
 
 	public static function print_url( $id ) {
-		$base = is_singular() ? get_permalink() : home_url( '/' );
-		return add_query_arg( 'pinakas_print', $id, $base );
+		$post = is_singular() ? (int) get_queried_object_id() : 0;
+		$base = $post ? get_permalink( $post ) : home_url( '/' );
+		return add_query_arg(
+			array(
+				'pinakas_print' => $id,
+				'px_key'        => self::print_key( $id, $post ),
+			),
+			$base
+		);
+	}
+
+	/**
+	 * Κλειδί εκτύπωσης: το παίρνει μόνο όποιος βλέπει τον πίνακα στη σελίδα. Έτσι ένας πίνακας σε
+	 * ιδιωτική σελίδα ή σελίδα με κωδικό δεν ανοίγει από όποιον μαντέψει το όνομά του.
+	 */
+	private static function print_key( $id, $post ) {
+		return substr( wp_hash( 'pinax_print|' . $id . '|' . $post ), 0, 20 );
+	}
+
+	/** Αν ο επισκέπτης επιτρέπεται να δει την εκτύπωση αυτού του πίνακα. */
+	private static function can_print( $id ) {
+		$key  = isset( $_GET['px_key'] ) && is_string( $_GET['px_key'] ) ? sanitize_key( wp_unslash( $_GET['px_key'] ) ) : ''; // phpcs:ignore WordPress.Security.NonceVerification
+		$post = is_singular() ? (int) get_queried_object_id() : 0; // Σελίδα που ο επισκέπτης δεν μπορεί να δει δίνει 0.
+		if ( $post && post_password_required( $post ) ) {
+			return false;
+		}
+		return hash_equals( self::print_key( $id, $post ), $key ) || hash_equals( self::print_key( $id, 0 ), $key );
 	}
 
 	/** Καθαρή σελίδα εκτύπωσης: ?pinakas_print=id */
@@ -294,8 +373,8 @@ class Pinax_Render {
 		}
 		$id = Pinax_Store::clean_id( wp_unslash( $_GET['pinakas_print'] ) ); // phpcs:ignore WordPress.Security.NonceVerification, WordPress.Security.ValidatedSanitizedInput
 		$t  = Pinax_Store::get( $id );
-		if ( ! $t || empty( $t['data']['rows'] ) ) {
-			return;
+		if ( ! $t || empty( $t['data']['rows'] ) || ! self::can_print( $id ) ) {
+			return; // Ανοίγει η κανονική σελίδα.
 		}
 		$title = '' !== trim( $t['settings']['title'] ) ? $t['settings']['title'] : ( '' !== $t['data']['title'] ? $t['data']['title'] : $t['name'] );
 
@@ -303,7 +382,7 @@ class Pinax_Render {
 		$embed = ! empty( $_GET['px_embed'] ); // phpcs:ignore WordPress.Security.NonceVerification
 
 		// Σύνδεσμος επιστροφής στη σελίδα του πίνακα (ίδιο site, χωρίς τις παραμέτρους εκτύπωσης).
-		$back = isset( $_SERVER['REQUEST_URI'] ) ? remove_query_arg( array( 'pinakas_print', 'px_embed' ), wp_unslash( $_SERVER['REQUEST_URI'] ) ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+		$back = isset( $_SERVER['REQUEST_URI'] ) ? remove_query_arg( array( 'pinakas_print', 'px_embed', 'px_key' ), wp_unslash( $_SERVER['REQUEST_URI'] ) ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
 		if ( '' === $back || '/' !== substr( $back, 0, 1 ) || '//' === substr( $back, 0, 2 ) ) {
 			$back = home_url( '/' );
 		}

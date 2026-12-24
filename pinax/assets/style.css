@@ -2,6 +2,8 @@
 
 .px-page {
 	--px-head: #285d87;
+	--px-ink: #fff;
+	--px-accent: #285d87;
 	width: 100%;
 	max-width: 1400px;
 	margin: 0 auto 1.5em;
@@ -129,7 +131,7 @@
 
 /* Επικεφαλίδα */
 .px-page table.px-table thead th {
-	color: #fff;
+	color: var(--px-ink);
 	font-weight: 400;
 	text-align: center;
 	padding: 15px 10px;
@@ -155,7 +157,21 @@
 .px-page table.px-table td.px-c { text-align: center; }
 .px-page table.px-table td.px-r { text-align: right; }
 .px-page table.px-table td.px-b { font-weight: 600; }
+.px-page table.px-table a.px-link {
+	color: var(--px-accent);
+	color: color-mix(in srgb, var(--px-accent) 75%, #000);
+	text-decoration: underline;
+	text-decoration-thickness: 1px;
+	text-underline-offset: 2px;
+	overflow-wrap: anywhere;
+}
+.px-page table.px-table a.px-link:hover,
+.px-page table.px-table a.px-link:focus-visible { text-decoration-thickness: 2px; }
+.px-page table.px-table td.px-fill a.px-link { color: inherit; }
 .px-page table.px-table td.px-wide { letter-spacing: .02em; }
+
+/* Κενό πριν από κάθε ενότητα (ρύθμιση πίνακα) */
+.px-page.px-gap table.px-table tbody tr.px-sec:not(.px-first) td { border-top: 18px solid #fff; background-clip: padding-box; }
 
 /* Χωρίς επικεφαλίδα: στρογγυλές πάνω γωνίες στην πρώτη γραμμή */
 .px-page table.px-table > tbody:first-child > tr:first-child > td:first-child { border-top-left-radius: 16px; }
@@ -228,9 +244,9 @@
 	gap: 9px;
 	margin: 0;
 	padding: 12px 18px;
-	border: 1.5px solid var(--px-head);
+	border: 1.5px solid var(--px-accent);
 	border-radius: 10px;
-	color: var(--px-head) !important;
+	color: var(--px-accent) !important;
 	background: #fff;
 	font: inherit;
 	font-size: 15px;
@@ -245,7 +261,7 @@
 .px-page .px-print:hover,
 .px-page .px-print:focus {
 	background: color-mix(in srgb, var(--px-head) 7%, #fff);
-	color: var(--px-head) !important;
+	color: var(--px-accent) !important;
 	transform: translateY(-1px);
 }
 .px-page .px-updated { color: #8a96a2; font-size: 13px; }
@@ -315,12 +331,15 @@ body.px-print-view.px-embed { padding: 0; }
 	.px-page table.px-table tr { break-inside: avoid; page-break-inside: avoid; }
 	.px-page table.px-table thead th { padding: 8px 6px; white-space: normal; }
 	.px-page table.px-table td { padding: 6px 8px; }
+	.px-page table.px-table a.px-link { color: inherit; text-decoration: none; }
 	.px-page table.px-table tbody tr.px-last td { border-bottom: 1px solid #e5ebf0; }
 	.px-page .px-title { margin-bottom: 12px; padding: 0 0 8px; }
 	.px-page .px-title h2 { font-size: 20pt; }
 	.px-page .px-title p { font-size: 12pt; }
 	.px-page .px-note { margin-top: 12px; font-size: 10pt; }
 	.px-page .px-updated { font-size: 9pt; }
+
+	.px-page.px-gap table.px-table tbody tr.px-sec:not(.px-first) td { border-top-width: 10px; }
 
 	/* Πολλές γραμμές: πιο πυκνά, ώστε να χωράει σε μία σελίδα όπου γίνεται. */
 	.px-page.px-many table.px-table { font-size: 8pt; }

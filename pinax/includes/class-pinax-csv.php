@@ -39,9 +39,19 @@ class Pinax_Csv {
 		$grid = array();
 		$r    = 0;
 		$filled = 0;
-		while ( $r < Pinax_Reader::MAX_ROWS && false !== ( $line = fgetcsv( $fh, 0, $delim, '"', '\\' ) ) ) { // phpcs:ignore
+		$more_rows = false;
+		$more_cols = false;
+		while ( false !== ( $line = fgetcsv( $fh, 0, $delim, '"', '\\' ) ) ) { // phpcs:ignore
+			if ( $r >= Pinax_Reader::MAX_ROWS ) {
+				if ( '' !== trim( implode( '', $line ) ) ) {
+					$more_rows = true;
+					break;
+				}
+				continue;
+			}
 			foreach ( $line as $i => $v ) {
 				if ( $i >= Pinax_Reader::MAX_COLS ) {
+					$more_cols = $more_cols || '' !== trim( implode( '', array_slice( $line, $i ) ) );
 					break;
 				}
 				$v = Pinax_Reader::clean( (string) $v );
@@ -61,6 +71,7 @@ class Pinax_Csv {
 		return array(
 			'grid'   => $grid,
 			'merges' => array(),
+			'notes'  => Pinax_Reader::limit_notes( $more_rows, $more_cols ),
 		);
 	}
 }

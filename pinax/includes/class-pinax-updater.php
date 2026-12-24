@@ -4,8 +4,7 @@
  *
  * Το WordPress ρωτά (μερικές φορές τη μέρα) αν υπάρχει νεότερη έκδοση. Εδώ απαντάμε κοιτάζοντας
  * το τελευταίο release του αποθετηρίου. Το πακέτο που κατεβαίνει είναι το pinax.zip που
- * επισυνάπτεται στο release. Δεν στέλνεται καμία πληροφορία για το site πέρα από το ότι γίνεται
- * ένα απλό αίτημα ανάγνωσης στο GitHub.
+ * επισυνάπτεται στο release. Στο GitHub δεν στέλνεται η διεύθυνση του site, μόνο η έκδοση του Pinax.
  *
  * @package Pinax
  */
@@ -57,7 +56,7 @@ class Pinax_Updater {
 				'timeout' => 8,
 				'headers' => array(
 					'Accept'     => 'application/vnd.github+json',
-					'User-Agent' => 'Pinax/' . PINAX_VERSION . '; ' . home_url(),
+					'User-Agent' => 'Pinax/' . PINAX_VERSION,
 				),
 			)
 		);
@@ -179,7 +178,7 @@ class Pinax_Updater {
 	/** Ο έλεγχος που ζητά ο χρήστης: ξεχνά ό,τι είχε κρατηθεί και ρωτά το GitHub αμέσως. */
 	public static function handle_check() {
 		if ( ! current_user_can( 'update_plugins' ) ) {
-			wp_die( 'Δεν έχετε δικαίωμα για αυτή την ενέργεια.', '', array( 'response' => 403 ) );
+			wp_die( 'Δεν έχετε δικαίωμα γι’ αυτή την ενέργεια.', '', array( 'response' => 403 ) );
 		}
 		check_admin_referer( 'pinax_check_update' );
 		self::latest( true );

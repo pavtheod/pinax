@@ -107,6 +107,35 @@ class Pinax_Color {
 		return '#' . strtolower( self::from_hls( $h, 0.94, min( 0.6, $s ) ) );
 	}
 
+	const INK_DARK = '#1d2b38';
+
+	/** Φωτεινότητα κατά WCAG (0 = μαύρο, 1 = λευκό). */
+	private static function luminance( $hex ) {
+		$hex = ltrim( $hex, '#' );
+		$sum = 0;
+		foreach ( array( 0.2126, 0.7152, 0.0722 ) as $i => $weight ) {
+			$x    = hexdec( substr( $hex, $i * 2, 2 ) ) / 255;
+			$sum += $weight * ( $x <= 0.03928 ? $x / 12.92 : pow( ( $x + 0.055 ) / 1.055, 2.4 ) );
+		}
+		return $sum;
+	}
+
+	/** Χρώμα γραμμάτων πάνω σε φόντο: λευκό, ή σκούρο όταν το φόντο είναι ανοιχτό. */
+	public static function ink( $hex ) {
+		return 1.05 / ( self::luminance( $hex ) + 0.05 ) >= 3 ? '#ffffff' : self::INK_DARK;
+	}
+
+	/** Το ίδιο χρώμα, όσο σκούρο χρειάζεται για να διαβάζεται ως κείμενο σε λευκό (κουμπί, σύνδεσμοι). */
+	public static function on_white( $hex ) {
+		$hex = ltrim( $hex, '#' );
+		list( $h, $l, $s ) = self::to_hls( $hex );
+		while ( $l > 0.05 && 1.05 / ( self::luminance( $hex ) + 0.05 ) < 4.5 ) {
+			$l  -= 0.03;
+			$hex = self::from_hls( $h, max( 0, $l ), $s );
+		}
+		return '#' . strtolower( $hex );
+	}
+
 	/** Επικυρώνει χρώμα της μορφής #rrggbb. */
 	public static function sanitize( $c, $fallback ) {
 		$c = sanitize_hex_color( $c );
